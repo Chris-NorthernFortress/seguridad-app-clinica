@@ -1,0 +1,78 @@
+name: Revisión automatizada de seguridad — App Clínica
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Cada lunes a las 08:00 UTC: revisión semanal antes de publicar cambios.
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+jobs:
+  dependencias:
+    name: Componentes desactualizados (npm audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Instalar dependencias
+        run: npm ci --prefix app || npm install --prefix app
+      - name: npm audit (informe ejecutivo, Prioridad 2)
+        # No bloquea el flujo: el reporte queda como artefacto para revisión.
+        continue-on-error: true
+        run: |
+          npm audit --prefix app --json > reports/npm-audit.json || true
+          npm audit --prefix app || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit
+          path: reports/npm-audit.json
+
+  trivy:
+    name: Escaneo Trivy del repositorio
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy (versión fijada v0.76.2)
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          version: "v0.76.2"
+          scan-type: "fs"
+          scan-ref: "."
+          format: "table"
+          exit-code: "0"
+          output: "reports/trivy.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trivy
+          path: reports/trivy.txt
+
+  consultas-sql:
+    name: Consultas SQL inseguras (CWE-89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Revisión estática (informe ejecutivo, Prioridad 1)
+        continue-on-error: true
+        run: node scripts/check-sqli.js | tee reports/sqli.txt
+
+  encabezados:
+    name: Protección de sesión y pantalla
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Instalar dependencias
+        run: npm ci --prefix app || npm install --prefix app
+      - name: Revisión de encabezados (informe ejecutivo, Prioridad 3)
+        continue-on-error: true
+        run: node scripts/check-headers.js --port 3000 | tee reports/headers.txt
